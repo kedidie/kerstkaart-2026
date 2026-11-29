@@ -302,7 +302,7 @@ export class ARExperience {
     // 1) Doelbestand (.mind) zelf ophalen zodat we fouten netjes kunnen melden.
     let targetUrl;
     try {
-      const res = await fetch(tracking.targetFile, { cache: 'force-cache' });
+      const res = await fetch(tracking.targetFile, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
       if (buf.byteLength < 100) throw new Error('Leeg .mind-bestand');
