@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#7a0f1c" />
+  <meta name="robots" content="noindex" />
+  <title>Vrolijk Kerstfeest!</title>
+  <link rel="icon" href="./assets/images/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/style.css" />
+
+  <!-- Lokale kopieën van Three.js en MindAR (geen externe CDN nodig) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./js/vendor/three/three.module.min.js",
+        "three/addons/": "./js/vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Fallback when JavaScript modules are not supported -->
+  <noscript>
+    <div class="screen visible"><div class="card-panel"><p>Deze pagina heeft JavaScript nodig. Open ze in Chrome of Safari.</p></div></div>
+  </noscript>
+
+  <!-- ===== WELKOMSTSCHERM ===== -->
+  <section id="welcome" class="screen visible" aria-labelledby="welcome-title">
+    <canvas id="welcome-snow" aria-hidden="true"></canvas>
+    <div class="card-panel">
+      <div class="ornament" aria-hidden="true">🎄</div>
+      <h1 id="welcome-title" data-text="welcomeTitle"></h1>
+      <p class="subtitle" data-text="welcomeSubtitle"></p>
+      <ol id="welcome-steps" class="steps"></ol>
+      <button id="start-btn" class="btn btn-primary" type="button" data-text="startButton"></button>
+      <p id="welcome-warning" class="warning" hidden></p>
+      <p class="footer-note" data-text="footer"></p>
+    </div>
+  </section>
+
+  <!-- ===== AR-SCHERM ===== -->
+  <section id="ar" class="screen" aria-label="Augmented reality">
+    <div id="ar-container"></div>
+
+    <!-- Laden -->
+    <div id="ar-loading" class="overlay">
+      <div class="spinner" aria-hidden="true"></div>
+      <p data-text="loading"></p>
+    </div>
+
+    <!-- Zoeken naar de kaart -->
+    <div id="ar-scanning" class="overlay overlay-scan" hidden>
+      <div class="scan-frame" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+        <div class="scan-line"></div>
+      </div>
+      <p class="scan-text" data-text="scanning"></p>
+      <p class="scan-hint" data-text="scanningHint"></p>
+    </div>
+
+    <div id="ar-found" class="toast" hidden data-text="found"></div>
+
+    <div class="ar-toolbar">
+      <button id="sound-btn" class="btn btn-small btn-ghost" type="button" hidden></button>
+      <button id="exit-btn" class="btn btn-small" type="button" data-text="exitButton"></button>
+    </div>
+  </section>
+
+  <!-- ===== FOUTSCHERM ===== -->
+  <section id="error" class="screen" role="alertdialog" aria-labelledby="error-title">
+    <div class="card-panel">
+      <div class="ornament" aria-hidden="true">☃️</div>
+      <h2 id="error-title">Oei…</h2>
+      <p id="error-message"></p>
+      <button id="retry-btn" class="btn btn-primary" type="button" data-text="retryButton"></button>
+      <button id="back-btn" class="btn btn-ghost" type="button" data-text="backButton"></button>
+    </div>
+  </section>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

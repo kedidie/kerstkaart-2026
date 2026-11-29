@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kaart → .mind compiler</title>
+  <style>
+    :root { color-scheme: light; }
+    html { background: #fff; }
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 30px auto; padding: 0 16px; color: #222; background: #fff; }
+    h1 { color: #a3142a; }
+    .box { border: 1px solid #ddd; border-radius: 10px; padding: 16px; margin: 14px 0; }
+    img { max-width: 100%; border-radius: 8px; display: block; margin-top: 10px; }
+    progress { width: 100%; height: 18px; }
+    button { font: inherit; padding: 10px 18px; border-radius: 8px; border: 0; background: #a3142a; color: #fff; cursor: pointer; margin: 4px 6px 4px 0; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    code { background: #f3f3f3; padding: 1px 5px; border-radius: 4px; }
+    #log { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 13px; color: #444; }
+    canvas { max-width: 100%; border-radius: 8px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Kaartafbeelding → <code>.mind</code></h1>
+  <p>
+    Maakt het MindAR-herkenningsbestand uit de <b>definitieve</b> kaartafbeelding
+    (zoals ze gedrukt wordt, inclusief tekst en QR-code). Alles gebeurt lokaal in je browser.
+  </p>
+  <ol>
+    <li>Kies de afbeelding (JPG/PNG). Snijd ze vooraf bij tot exact de rand van de kaart (geen envelop of achtergrond).</li>
+    <li>Klik <b>Compileer</b> en wacht (± 10–60 s).</li>
+    <li>Klik <b>Opslaan in project</b> (als je via <code>node tools/dev-server.mjs</code> werkt) of <b>Download</b>
+      en zet het bestand als <code>targets/christmas-card.mind</code>.</li>
+  </ol>
+
+  <div class="box">
+    <input type="file" id="file" accept="image/*" />
+    <img id="preview" alt="" hidden />
+    <p id="info"></p>
+  </div>
+
+  <div class="box">
+    <button id="compile" disabled>Compileer</button>
+    <button id="save" disabled>Opslaan in project (targets/christmas-card.mind)</button>
+    <button id="download" disabled>Download .mind</button>
+    <p><progress id="progress" max="100" value="0"></progress></p>
+    <div id="log"></div>
+    <p><small>Hieronder: herkenningspunten (feature points). Veel punten verspreid over de hele kaart = goede tracking.</small></p>
+    <canvas id="features" hidden></canvas>
+  </div>
+
+  <script type="module">
+    import { Compiler } from '../js/vendor/mindar/mindar-image.prod.js';
+
+    const $ = (s) => document.querySelector(s);
+    const log = (m) => ($('#log').textContent += m + '\n');
+    let image = null;
+    let buffer = null;
+
+    // Max. breedte: grotere afbeeldingen geven geen betere tracking, wel trager compileren.
+    const MAX_SIDE = 1000;
+
+    function loadImage(src) {
+      return new Promise((res, rej) => {
+        const img = new Image();
+        img.onload = () => res(img);
+        img.onerror = rej;
+        img.src = src;
+      });
+    }
+
+    async function useImage(src, name) {
+      let img = await loadImage(src);
+      const scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+      if (scale < 1) {
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        img = await loadImage(c.toDataURL('image/png'));
+      }
+      image = img;
+      $('#preview').src = src;
+      $('#preview').hidden = false;
+      $('#info').textContent = `${name}: ${img.width} × ${img.height} px — verhouding (hoogte/breedte) = ${(img.height / img.width).toFixed(4)}  →  zet dit als tracking.aspect in js/config.js`;
+      $('#compile').disabled = false;
+    }
+
+    $('#file').addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (f) useImage(URL.createObjectURL(f), f.name);
+    });
+
+    // ?src=../artwork/card.png laadt automatisch een afbeelding (handig met de dev-server)
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('src')) useImage(qs.get('src'), qs.get('src'));
+
+    async function compile() {
+      $('#compile').disabled = true;
+      $('#log').textContent = '';
+      const t0 = performance.now();
+      const compiler = new Compiler();
+      const data = await compiler.compileImageTargets([image], (p) => ($('#progress').value = p));
+      buffer = await compiler.exportData();
+      const secs = ((performance.now() - t0) / 1000).toFixed(1);
+      log(`Klaar in ${secs} s — ${(buffer.byteLength / 1024).toFixed(0)} KB`);
+
+      // Feature points tonen
+      const d = data[0];
+      const ti = d.trackingImageList?.[0] || d.imageList?.[0];
+      const pts = d.trackingData?.[0]?.points || [];
+      const c = $('#features');
+      c.width = image.width;
+      c.height = image.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(0, 0, c.width, c.height);
+      const s = ti ? image.width / ti.width : 1;
+      ctx.fillStyle = '#00ff66';
+      for (const p of pts) ctx.fillRect(p.x * s - 2, p.y * s - 2, 4, 4);
+      const mp = d.matchingData?.reduce((n, m) => n + m.maximaPoints.length + m.minimaPoints.length, 0) ?? 0;
+      log(`Tracking-punten: ${pts.length}, matching-punten: ${mp}`);
+      log(pts.length < 50 ? '⚠ Weinig punten: tracking kan onbetrouwbaar zijn. Meer detail/contrast helpt.' : '✔ Voldoende detail voor betrouwbare tracking.');
+      c.hidden = false;
+
+      $('#download').disabled = false;
+      $('#save').disabled = false;
+      $('#compile').disabled = false;
+      window.__compileDone = { bytes: buffer.byteLength, trackPoints: pts.length, matchPoints: mp };
+    }
+
+    $('#compile').addEventListener('click', () => compile().catch((e) => { log('FOUT: ' + e); console.error(e); $('#compile').disabled = false; }));
+
+    $('#download').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buffer]));
+      a.download = 'christmas-card.mind';
+      a.click();
+    });
+
+    $('#save').addEventListener('click', async () => {
+      try {
+        const r = await fetch('/__save?file=targets/christmas-card.mind', { method: 'POST', body: buffer });
+        log(r.ok ? '✔ ' + (await r.text()) : '✖ Opslaan mislukt (' + r.status + '). Draait de dev-server? Gebruik anders Download.');
+      } catch {
+        log('✖ Opslaan mislukt. Gebruik "Download" en kopieer het bestand naar targets/.');
+      }
+    });
+
+    window.__compile = compile;
+  </script>
+</body>
+</html>

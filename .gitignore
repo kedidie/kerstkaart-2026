@@ -1,0 +1,7 @@
+# Bronbestanden van de kaart (familiefoto's) niet publiek op GitHub zetten
+artwork/
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini
+.claude/
