@@ -26,7 +26,67 @@ const ui = {
   warning: $('#welcome-warning'),
   errorMsg: $('#error-message'),
   container: $('#ar-container'),
+  sceneBar: $('#scene-bar'),
 };
+
+/* ---------------- Scènekeuze ---------------- */
+// Volgorde: ?scene=<id> in de URL → laatst gekozen scène → defaultScene
+const SCENE_KEY = 'kerstkaart.scene';
+const sceneIds = CONFIG.scenes.map((s) => s.id);
+function initialScene() {
+  const fromUrl = new URLSearchParams(location.search).get('scene');
+  if (sceneIds.includes(fromUrl)) return fromUrl;
+  try {
+    const saved = localStorage.getItem(SCENE_KEY);
+    if (sceneIds.includes(saved)) return saved;
+  } catch {}
+  return sceneIds.includes(CONFIG.defaultScene) ? CONFIG.defaultScene : sceneIds[0];
+}
+let currentScene = initialScene();
+
+const sceneButtons = new Map();
+ui.sceneBar.setAttribute('aria-label', T.sceneBarLabel);
+ui.sceneBar.hidden = CONFIG.scenes.length < 2;
+for (const s of CONFIG.scenes) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'scene-btn';
+  b.dataset.scene = s.id;
+  const icon = document.createElement('span');
+  icon.className = 'icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = s.icon || '✨';
+  const label = document.createElement('span');
+  label.textContent = s.label;
+  b.append(icon, label);
+  b.addEventListener('click', () => selectScene(s.id));
+  ui.sceneBar.appendChild(b);
+  sceneButtons.set(s.id, b);
+}
+
+function markScene(id, loading = false) {
+  for (const [sid, b] of sceneButtons) {
+    b.setAttribute('aria-pressed', String(sid === id));
+    b.classList.toggle('loading', loading && sid === id);
+  }
+}
+markScene(currentScene);
+
+async function selectScene(id) {
+  if (id === currentScene && experience?.active) return;
+  currentScene = id;
+  markScene(id);
+  try {
+    localStorage.setItem(SCENE_KEY, id);
+  } catch {}
+  if (!experience) return;
+  try {
+    await experience.setScene(id);
+  } catch (err) {
+    console.error(err);
+    showToast(T.errors.sceneLoad);
+  }
+}
 
 /* ---------------- Teksten invullen ---------------- */
 document.title = T.pageTitle;
@@ -112,6 +172,17 @@ function setSoundLabel() {
   ui.soundBtn.setAttribute('aria-pressed', String(!muted));
 }
 
+/** Korte melding onderaan (bv. "Gevonden!"). */
+function showToast(text) {
+  ui.found.textContent = text;
+  ui.found.hidden = false;
+  ui.found.style.animation = 'none';
+  void ui.found.offsetWidth; // herstart CSS-animatie
+  ui.found.style.animation = '';
+  clearTimeout(foundTimer);
+  foundTimer = setTimeout(() => (ui.found.hidden = true), 1800);
+}
+
 function onARState(state) {
   switch (state) {
     case 'loading':
@@ -126,13 +197,13 @@ function onARState(state) {
     case 'found':
       ui.loading.hidden = true;
       ui.scanning.hidden = true;
-      // Korte melding "Gevonden!"
-      ui.found.hidden = false;
-      ui.found.style.animation = 'none';
-      void ui.found.offsetWidth; // herstart CSS-animatie
-      ui.found.style.animation = '';
-      clearTimeout(foundTimer);
-      foundTimer = setTimeout(() => (ui.found.hidden = true), 1800);
+      showToast(T.found);
+      break;
+    case 'sceneLoading':
+      markScene(currentScene, true);
+      break;
+    case 'sceneReady':
+      markScene(currentScene, false);
       break;
     case 'modelFallback':
       console.warn(T.errors.modelLoad);
@@ -157,7 +228,8 @@ async function startAR() {
 
   try {
     const { ARExperience } = await loadARModule();
-    experience ??= new ARExperience(ui.container, onARState);
+    experience ??= new ARExperience(ui.container, onARState, currentScene);
+    experience.sceneId = currentScene;
     // Audio ontgrendelen binnen de tik van de gebruiker
     experience.unlockAudio();
     const hasAudio = CONFIG.audio.chimeOnFound || CONFIG.audio.music;

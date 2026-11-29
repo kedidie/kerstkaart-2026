@@ -40,7 +40,7 @@ const TYPES = {
   '.md': 'text/markdown; charset=utf-8',
 };
 
-const SAVE_RULES = [/^targets\/[\w.-]+\.mind$/, /^models\/[\w.-]+\.glb$/, /^assets\/images\/[\w.-]+\.(png|svg)$/];
+const SAVE_RULES = [/^targets\/[\w.-]+\.mind$/, /^models\/[\w.-]+\.glb$/, /^assets\/images\/[\w.-]+\.(png|svg|webp|jpg)$/];
 
 function safePath(rel) {
   const p = normalize(join(ROOT, decodeURIComponent(rel)));

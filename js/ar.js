@@ -6,9 +6,9 @@
  * Deze module bevat GEEN kaart-specifieke instellingen: alles komt uit config.js.
  */
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MindARThree } from './vendor/mindar/mindar-image-three.prod.js';
 import { CONFIG } from './config.js';
+import { createScene, preloadScene } from './scenes.js';
 
 /* ------------------------------------------------------------------ */
 /*  Camera-fouten opvangen                                              */
@@ -80,126 +80,6 @@ class SafeMindARThree extends MindARThree {
   }
 }
 
-const deg = THREE.MathUtils.degToRad;
-
-/* ------------------------------------------------------------------ */
-/*  Model laden (één keer, daarna hergebruikt)                          */
-/* ------------------------------------------------------------------ */
-let modelPromise = null;
-function loadModel() {
-  if (!modelPromise) {
-    modelPromise = new GLTFLoader()
-      .loadAsync(CONFIG.model.file)
-      .then((gltf) => ({ scene: gltf.scene, animations: gltf.animations, fallback: false }))
-      .catch((err) => {
-        console.warn('GLB laden mislukt, fallback-scène wordt gebruikt', err);
-        return { scene: buildFallbackScene(), animations: [], fallback: true };
-      });
-  }
-  return modelPromise;
-}
-
-/** Eenvoudige kerstboom als het GLB-bestand niet geladen kan worden. */
-function buildFallbackScene() {
-  const g = new THREE.Group();
-  const green = new THREE.MeshStandardMaterial({ color: 0x1d7a3a, flatShading: true });
-  for (let i = 0; i < 3; i++) {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22 - i * 0.05, 0.22, 8), green);
-    cone.position.y = 0.14 + i * 0.12;
-    g.add(cone);
-  }
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.03, 0.03, 0.08, 8),
-    new THREE.MeshStandardMaterial({ color: 0x6b3e1f }),
-  );
-  trunk.position.y = 0.04;
-  g.add(trunk);
-  const star = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.045),
-    new THREE.MeshStandardMaterial({ color: 0xffd34d, emissive: 0x8a6a00 }),
-  );
-  star.position.y = 0.5;
-  star.name = 'Star';
-  g.add(star);
-  return g;
-}
-
-/* ------------------------------------------------------------------ */
-/*  Sneeuw (THREE.Points, één draw call)                                */
-/* ------------------------------------------------------------------ */
-function makeSnowTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const ctx = c.getContext('2d');
-  const grd = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grd.addColorStop(0, 'rgba(255,255,255,1)');
-  grd.addColorStop(0.4, 'rgba(255,255,255,0.8)');
-  grd.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-class Snow {
-  constructor(cfg, aspect) {
-    this.cfg = cfg;
-    const { count, area } = cfg;
-    this.w = area.width;
-    this.d = Math.max(area.depth, aspect);
-    this.h = area.height;
-    const pos = new Float32Array(count * 3);
-    this.speed = new Float32Array(count);
-    this.phase = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      pos[i * 3] = (Math.random() - 0.5) * this.w; // x (breedte kaart)
-      pos[i * 3 + 1] = (Math.random() - 0.5) * this.d; // y (hoogte kaart)
-      pos[i * 3 + 2] = Math.random() * this.h; // z (boven de kaart)
-      this.speed[i] = 0.6 + Math.random() * 0.8;
-      this.phase[i] = Math.random() * Math.PI * 2;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.points = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({
-        size: cfg.size,
-        map: makeSnowTexture(),
-        color: new THREE.Color(cfg.color),
-        transparent: true,
-        depthWrite: false,
-        sizeAttenuation: true,
-      }),
-    );
-    this.points.frustumCulled = false;
-    this.points.renderOrder = 10;
-  }
-
-  update(dt, t) {
-    const p = this.points.geometry.attributes.position;
-    const a = p.array;
-    const { speed, wind } = this.cfg;
-    for (let i = 0; i < this.speed.length; i++) {
-      const k = i * 3;
-      a[k + 2] -= speed * this.speed[i] * dt; // vallen richting kaart (z)
-      a[k] += Math.sin(t * 0.8 + this.phase[i]) * wind * dt;
-      if (a[k + 2] < 0) {
-        a[k + 2] = this.h;
-        a[k] = (Math.random() - 0.5) * this.w;
-        a[k + 1] = (Math.random() - 0.5) * this.d;
-      }
-    }
-    p.needsUpdate = true;
-  }
-
-  dispose() {
-    this.points.geometry.dispose();
-    this.points.material.map?.dispose();
-    this.points.material.dispose();
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /*  Geluid                                                              */
 /* ------------------------------------------------------------------ */
@@ -265,13 +145,60 @@ export class ARExperience {
    * @param {HTMLElement} container
    * @param {(state: 'loading'|'scanning'|'found'|'lost') => void} onState
    */
-  constructor(container, onState) {
+  constructor(container, onState, sceneId = CONFIG.defaultScene) {
     this.container = container;
     this.onState = onState;
     this.mindar = null;
     this.running = false;
     this.sound = new Sound();
+    this.sceneId = this._sceneConfig(sceneId).id;
+    this.active = null; // actieve scène-instantie
+    this._sceneToken = 0;
     this._onVisibility = this._onVisibility.bind(this);
+  }
+
+  _sceneConfig(id) {
+    return CONFIG.scenes.find((s) => s.id === id) || CONFIG.scenes[0];
+  }
+
+  _disposeActive() {
+    if (!this.active) return;
+    this.root?.remove(this.active.object);
+    try {
+      this.active.dispose();
+    } catch (err) {
+      console.warn(err);
+    }
+    this.active = null;
+  }
+
+  /**
+   * Wissel van scène. Mag ook vóór start() aangeroepen worden (onthoudt dan de keuze).
+   * Snel na elkaar wisselen is veilig: enkel de laatste keuze wordt getoond.
+   */
+  async setScene(id) {
+    const cfg = this._sceneConfig(id);
+    this.sceneId = cfg.id;
+    if (!this.root) return; // nog niet gestart
+    const token = ++this._sceneToken;
+    this.onState('sceneLoading');
+    let instance;
+    try {
+      instance = await createScene(cfg, { aspect: this.aspect });
+    } finally {
+      if (token === this._sceneToken) this.onState('sceneReady');
+    }
+    if (token !== this._sceneToken || !this.root) {
+      instance.dispose(); // intussen andere scène gekozen of gestopt
+      return;
+    }
+    this._disposeActive();
+    this.active = instance;
+    this.root.add(instance.object);
+    if (instance.fallback) this.onState('modelFallback');
+    if (this.found) instance.onFound(); // kaart is al in beeld: meteen animeren
+    // Assets van de andere scènes op de achtergrond voorladen
+    CONFIG.scenes.forEach((s) => preloadScene(s));
   }
 
   unlockAudio() {
@@ -319,8 +246,8 @@ export class ARExperience {
       throw new ARError('cancelled');
     }
 
-    // 2) Model alvast laden (parallel met camera-opstart).
-    const modelReady = loadModel();
+    // 2) Assets van de gekozen scène alvast laden (parallel met camera-opstart).
+    preloadScene(this._sceneConfig(this.sceneId));
 
     // 3) MindAR + Three.js opzetten.
     const mindar = new SafeMindARThree({
@@ -354,7 +281,7 @@ export class ARExperience {
     const anchor = mindar.addAnchor(tracking.targetIndex);
     this.anchor = anchor;
 
-    // Inhoud: model + sneeuw. 'root' krijgt de pop-in-animatie.
+    // Inhoud van de actieve scène hangt onder 'root'.
     const root = new THREE.Group();
     anchor.group.add(root);
     this.root = root;
@@ -379,43 +306,22 @@ export class ARExperience {
     const dims = mindar.controller?.markerDimensions?.[tracking.targetIndex];
     this.aspect = dims ? dims[1] / dims[0] : tracking.aspect;
 
-    // 5) Model toevoegen
-    const model = await modelReady;
+    // 5) Gekozen scène bouwen
+    this.found = false;
+    try {
+      await this.setScene(this.sceneId);
+    } catch (err) {
+      console.error('Scène kon niet geladen worden', err);
+    }
     if (this._cancelled) {
       this._teardown();
       throw new ARError('cancelled');
     }
-    const m = CONFIG.model;
-    const holder = new THREE.Group();
-    holder.position.set(m.position.x, m.position.y, m.position.z);
-    holder.rotation.set(deg(m.rotation.x), deg(m.rotation.y), deg(m.rotation.z));
-    holder.scale.setScalar(m.scale);
-    holder.add(model.scene);
-    root.add(holder);
-    if (model.fallback) this.onState('modelFallback');
 
-    this.mixer = null;
-    if (m.playAnimations && model.animations.length) {
-      this.mixer = new THREE.AnimationMixer(model.scene);
-      this.mixer.timeScale = m.animationSpeed;
-      model.animations.forEach((clip) => this.mixer.clipAction(clip).play());
-    }
-    this.fallbackStar = model.fallback ? model.scene.getObjectByName('Star') : null;
-    this.holder = holder;
-
-    // 6) Sneeuw
-    this.snow = null;
-    if (CONFIG.snow.enabled) {
-      this.snow = new Snow(CONFIG.snow, this.aspect);
-      root.add(this.snow.points);
-    }
-
-    // 7) Gebeurtenissen
-    this.found = false;
-    this.popT = 1;
+    // 6) Gebeurtenissen
     anchor.onTargetFound = () => {
       this.found = true;
-      this.popT = CONFIG.model.popIn ? 0 : 1;
+      this.active?.onFound();
       this.sound.chime();
       this.sound.playMusic();
       this.onState('found');
@@ -432,17 +338,7 @@ export class ARExperience {
       const dt = Math.min(clock.getDelta(), 0.1);
       const t = clock.elapsedTime;
       // Enkel animeren als de kaart in beeld is (spaart batterij).
-      if (this.found) {
-        this.mixer?.update(dt);
-        this.snow?.update(dt, t);
-        if (this.fallbackStar) this.fallbackStar.rotation.y += dt * 2;
-        if (this.popT < 1) {
-          this.popT = Math.min(1, this.popT + dt / CONFIG.model.popInDuration);
-          root.scale.setScalar(easeOutBack(this.popT));
-        } else {
-          root.scale.setScalar(1);
-        }
-      }
+      if (this.found) this.active?.update(dt, t);
       renderer.render(scene, camera);
     };
     renderer.setAnimationLoop(this._loop);
@@ -515,8 +411,7 @@ export class ARExperience {
         mindar.controller?.dispose();
         mindar.controller?.worker?.terminate();
       } catch {}
-      if (this.holder && this.root) this.root.remove(this.holder); // model hergebruiken
-      this.snow?.dispose();
+      this._disposeActive();
       try {
         mindar.renderer.dispose();
         mindar.renderer.forceContextLoss();
@@ -528,18 +423,9 @@ export class ARExperience {
     this.mindar = null;
     this.anchor = null;
     this.root = null;
-    this.holder = null;
-    this.snow = null;
-    this.mixer = null;
     this.found = false;
     this.running = false;
   }
-}
-
-function easeOutBack(x) {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 }
 
 function withTimeout(promise, ms) {
